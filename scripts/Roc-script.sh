@@ -1,177 +1,363 @@
-# 修改默认IP
-sed -i 's/192.168.1.1/192.168.0.1/g' package/base-files/files/bin/config_generate
-#固件名称
-sed -i "s/hostname='.*'/hostname='OpenWrt'/g" package/base-files/files/bin/config_generate
-# 编译署名和时间
-# sed -i "s#_('Firmware Version'), (L\.isObject(boardinfo\.release) ? boardinfo\.release\.description + ' / ' : '') + (luciversion || ''),# \
-#            _('Firmware Version'),\n \
-#            E('span', {}, [\n \
-#                (L.isObject(boardinfo.release)\n \
-#                ? boardinfo.release.description + ' / '\n \
-#                : '') + (luciversion || '') + ' / ',\n \
-#            E('a', {\n \
-#                href: 'https://github.com/Lang-Ke/OpenWrt-ORC/releases',\n \
-#                target: '_blank',\n \
-#                rel: 'noopener noreferrer'\n \
-#                }, [ 'Built by Roc $(date "+%Y-%m-%d %H:%M:%S")' ])\n \
-#            ]),#" feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
+#!/usr/bin/env bash
+set -Eeuo pipefail
 
-# 移除luci-app-attendedsysupgrade软件包
-sed -i "/attendedsysupgrade/d" $(find ./feeds/luci/collections/ -type f -name "Makefile")
+WORKSPACE="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+DEVICE_CONFIG_FILE="${1:-${CONFIG_FILE:-}}"
+GENERAL_CONFIG_FILE="${2:-${GENERAL_CONFIG_FILE:-configs/General.config}}"
+GIT_CLONE_RETRY_COUNT="${GIT_CLONE_RETRY_COUNT:-3}"
+THIRD_PARTY_SOURCES_FILE="${THIRD_PARTY_SOURCES_FILE:-$PWD/third-party-sources.txt}"
 
-# 调整NSS驱动q6_region内存区域预留大小（ipq6018.dtsi默认预留85MB，ipq6018-512m.dtsi默认预留55MB，带WiFi必须至少预留54MB，以下分别是改成预留16MB、32MB、64MB和96MB）
-# sed -i 's/reg = <0x0 0x4ab00000 0x0 0x[0-9a-f]\+>/reg = <0x0 0x4ab00000 0x0 0x01000000>/' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6018-512m.dtsi
-# sed -i 's/reg = <0x0 0x4ab00000 0x0 0x[0-9a-f]\+>/reg = <0x0 0x4ab00000 0x0 0x02000000>/' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6018-512m.dtsi
-sed -i 's/reg = <0x0 0x4ab00000 0x0 0x[0-9a-f]\+>/reg = <0x0 0x4ab00000 0x0 0x04000000>/' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6018-512m.dtsi
-# sed -i 's/reg = <0x0 0x4ab00000 0x0 0x[0-9a-f]\+>/reg = <0x0 0x4ab00000 0x0 0x06000000>/' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6018-512m.dtsi
+case "$GIT_CLONE_RETRY_COUNT" in
+  '' | *[!0-9]* | 0)
+    echo "Error: GIT_CLONE_RETRY_COUNT must be a positive integer" >&2
+    exit 1
+    ;;
+esac
 
-# 移除要替换的包
-rm -rf feeds/luci/applications/luci-app-argon-config
-rm -rf feeds/luci/applications/luci-app-wechatpush
-rm -rf feeds/luci/applications/luci-app-appfilter
-rm -rf feeds/luci/applications/luci-app-watchcat
-rm -rf feeds/luci/applications/luci-app-frpc
-rm -rf feeds/luci/applications/luci-app-frps
-rm -rf feeds/luci/themes/luci-theme-argon
-rm -rf feeds/packages/net/open-app-filter
-rm -rf feeds/packages/net/ariang
-rm -rf feeds/packages/net/frp
-rm -rf feeds/packages/lang/golang
-rm -rf feeds/packages/utils/watchcat
+resolve_config_file() {
+  local config_file="$1"
 
-# Git稀疏克隆，只克隆指定目录到本地
-function git_sparse_clone() {
-  branch="$1" repourl="$2" && shift 2
-  git clone --depth=1 -b $branch --single-branch --filter=blob:none --sparse $repourl
-  repodir=$(echo $repourl | awk -F '/' '{print $(NF)}')
-  cd $repodir && git sparse-checkout set $@
-  mv -f $@ ../package
-  cd .. && rm -rf $repodir
+  if [ -f "$config_file" ]; then
+    printf '%s\n' "$config_file"
+  elif [ -f "$WORKSPACE/$config_file" ]; then
+    printf '%s\n' "$WORKSPACE/$config_file"
+  else
+    echo "Error: configuration file was not found: $config_file" >&2
+    return 1
+  fi
 }
 
-# ariang & frp & Watchcat & WolPlus & Argon & Aurora & Go & OpenList & Lucky & wechatpush & OpenAppFilter & 集客无线AC控制器 & 雅典娜LED控制
-git_sparse_clone ariang https://github.com/laipeng668/packages net/ariang
-git_sparse_clone frp https://github.com/laipeng668/packages net/frp
-mv -f package/frp feeds/packages/net/frp
-git_sparse_clone frp https://github.com/laipeng668/luci applications/luci-app-frpc applications/luci-app-frps
-mv -f package/luci-app-frpc feeds/luci/applications/luci-app-frpc
-mv -f package/luci-app-frps feeds/luci/applications/luci-app-frps
-git_sparse_clone openwrt-23.05 https://github.com/immortalwrt/packages utils/watchcat
-mv -f package/watchcat feeds/packages/utils/watchcat
-git_sparse_clone openwrt-23.05 https://github.com/immortalwrt/luci applications/luci-app-watchcat
-mv -f package/luci-app-watchcat feeds/luci/applications/luci-app-watchcat
-git_sparse_clone main https://github.com/VIKINGYFY/packages luci-app-wolplus
-git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon feeds/luci/themes/luci-theme-argon
-git clone --depth=1 https://github.com/jerrykuku/luci-app-argon-config feeds/luci/applications/luci-app-argon-config
-git clone --depth=1 https://github.com/eamonxg/luci-theme-aurora feeds/luci/themes/luci-theme-aurora
-git clone --depth=1 https://github.com/eamonxg/luci-app-aurora-config feeds/luci/applications/luci-app-aurora-config
-git clone --depth=1 https://github.com/sbwml/packages_lang_golang feeds/packages/lang/golang
-git clone --depth=1 https://github.com/sbwml/luci-app-openlist2 package/openlist2
-git clone --depth=1 https://github.com/gdy666/luci-app-lucky package/luci-app-lucky
-git clone --depth=1 https://github.com/tty228/luci-app-wechatpush package/luci-app-wechatpush
-git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
-git clone --depth=1 https://github.com/lwb1978/openwrt-gecoosac package/openwrt-gecoosac
-git clone --depth=1 https://github.com/NONGFAH/luci-app-athena-led package/luci-app-athena-led
-git clone --depth=1 https://github.com/nikkinikki-org/OpenWrt-momo package/momo
-git clone --depth=1 https://github.com/nikkinikki-org/OpenWrt-nikki package/nikki
-chmod +x package/luci-app-athena-led/root/etc/init.d/athena_led package/luci-app-athena-led/root/usr/sbin/athena-led
+CONFIG_FILES=()
+if [ -n "$DEVICE_CONFIG_FILE" ]; then
+  CONFIG_FILES+=("$(resolve_config_file "$DEVICE_CONFIG_FILE")")
+elif [ -f .config ]; then
+  # Keep direct invocations compatible with an existing OpenWrt .config.
+  CONFIG_FILES+=("$PWD/.config")
+else
+  echo "Error: pass the device config as the first argument or CONFIG_FILE" >&2
+  exit 1
+fi
+CONFIG_FILES+=("$(resolve_config_file "$GENERAL_CONFIG_FILE")")
 
+config_symbol_enabled() {
+  local symbol="$1"
 
-# ========== 拉取adguardhome ui界面 ==========
-./scripts/feeds update -a
-# 移除源码自带的版本
-rm -rf feeds/luci/applications/luci-app-adguardhome
-# 克隆
-git clone --depth=1 https://github.com/sirpdboy/luci-app-adguardhome temp-luci-adguard
-cp -rf temp-luci-adguard/luci-app-adguardhome package/
-rm -rf temp-luci-adguard  # 清理临时目录
+  awk -v symbol="$symbol" '
+    { sub(/\r$/, "") }
+    $0 == symbol "=y" || $0 == symbol "=m" { enabled = 1; next }
+    $0 == symbol "=n" || $0 == "# " symbol " is not set" { enabled = 0 }
+    END { exit(enabled ? 0 : 1) }
+  ' "${CONFIG_FILES[@]}"
+}
 
-# ========== 拉取官方最新版Aurora极光主题 ==========
-# 删除feeds里自带的旧版Aurora主题
-rm -rf feeds/luci/themes/luci-theme-aurora
-rm -rf feeds/luci/applications/luci-app-aurora-config
-# 克隆官方最新版源码到package目录（根目录直接带Makefile，无需中转）
-git clone --depth=1 https://github.com/eamonxg/luci-theme-aurora package/luci-theme-aurora
-git clone --depth=1 https://github.com/eamonxg/luci-app-aurora-config package/luci-app-aurora-config
+target_device_package_enabled() {
+  local package_name="$1"
 
-# ========== Tailscale（异地组网） ==========
-rm -rf feeds/packages/net/tailscale
-git clone --depth=1 https://github.com/GuNanOvO/openwrt-tailscale temp-tailscale
-cp -rf temp-tailscale/package/tailscale package/
-rm -rf temp-tailscale
+  awk -v package_name="$package_name" '
+    { sub(/\r$/, "") }
+    /^CONFIG_TARGET_DEVICE_PACKAGES_[^=]+="/ {
+      packages = $0
+      sub(/^[^"]*"/, "", packages)
+      sub(/"$/, "", packages)
+      count = split(packages, values, /[[:space:]]+/)
+      for (i = 1; i <= count; i++) {
+        if (values[i] == package_name) {
+          found = 1
+        }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' "${CONFIG_FILES[@]}"
+}
 
-# Bandix（流量监控）
-# git clone --depth=1 https://github.com/timsaya/openwrt-bandix package/openwrt-bandix
-# git clone --depth=1 https://github.com/timsaya/luci-app-bandix package/luci-app-bandix
+package_enabled() {
+  local package_name
 
+  for package_name in "$@"; do
+    if config_symbol_enabled "CONFIG_PACKAGE_$package_name" || target_device_package_enabled "$package_name"; then
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+clone_with_retry() {
+  local target_dir="$1"
+  local attempt
+  shift
+
+  for ((attempt = 1; attempt <= GIT_CLONE_RETRY_COUNT; attempt++)); do
+    rm -rf "$target_dir"
+    if git clone "$@" "$target_dir"; then
+      return 0
+    fi
+
+    if [ "$attempt" -lt "$GIT_CLONE_RETRY_COUNT" ]; then
+      echo "Git clone failed; retrying ($((attempt + 1))/$GIT_CLONE_RETRY_COUNT): ${*: -1}" >&2
+      sleep $((attempt * 2))
+    fi
+  done
+
+  echo "Error: git clone failed after $GIT_CLONE_RETRY_COUNT attempts: ${*: -1}" >&2
+  return 1
+}
+
+record_git_revision() {
+  local repo_url="$1"
+  local branch="$2"
+  local checkout_dir="$3"
+  local commit
+  local revision
+
+  commit="$(git -C "$checkout_dir" rev-parse HEAD)"
+  printf -v revision '%s\t%s\t%s' "$repo_url" "$branch" "$commit"
+  grep -Fqx -- "$revision" "$THIRD_PARTY_SOURCES_FILE" || printf '%s\n' "$revision" >> "$THIRD_PARTY_SOURCES_FILE"
+}
+
+clone_repository() {
+  local repo_url="$1"
+  local branch="$2"
+  local target_dir="$3"
+
+  clone_with_retry "$target_dir" \
+    --depth=1 \
+    --no-tags \
+    --branch "$branch" \
+    --single-branch \
+    "$repo_url"
+  record_git_revision "$repo_url" "$branch" "$target_dir"
+}
+
+mkdir -p "$(dirname "$THIRD_PARTY_SOURCES_FILE")"
+printf 'Repository\tBranch\tCommit\n' > "$THIRD_PARTY_SOURCES_FILE"
+
+# 修改默认IP & 固件名称（保持本仓库现有设置：192.168.0.1 / OpenWrt）
+sed -i 's/192.168.1.1/192.168.0.1/g' package/base-files/files/bin/config_generate
+sed -i "s/hostname='.*'/hostname='OpenWrt'/g" package/base-files/files/bin/config_generate
+
+# 移除 luci-app-attendedsysupgrade（保持本仓库现有行为）
+collection_makefiles="$(find ./feeds/luci/collections/ -type f -name 'Makefile' 2>/dev/null || true)"
+if [ -n "$collection_makefiles" ]; then
+  sed -i "/attendedsysupgrade/d" $collection_makefiles
+fi
+
+# K2P 额外补丁：网络接口页增加 dhcpv4 选项（仅 K2P 生效）
+if [ "$(basename "$DEVICE_CONFIG_FILE")" = "K2P.config" ]; then
+  interfaces_js="feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/interfaces.js"
+  if [ -f "$interfaces_js" ] && grep -Fq "uci.set('dhcp', section_id, 'leasetime', '12h');" "$interfaces_js"; then
+    sed -i "/uci.set('dhcp', section_id, 'leasetime', '12h');/a\    uci.set('dhcp', section_id, 'dhcpv4', 'server');" "$interfaces_js"
+  fi
+fi
+
+# Git稀疏克隆，只克隆指定目录到本地
+git_sparse_clone() {
+  local branch="$1"
+  local repourl="$2"
+  local repodir
+  local sparse_path
+  shift 2
+
+  repodir="$(basename "${repourl%.git}")"
+  clone_with_retry "$repodir" \
+    --depth=1 \
+    --no-tags \
+    --branch "$branch" \
+    --single-branch \
+    --filter=blob:none \
+    --sparse \
+    "$repourl"
+  (
+    cd "$repodir"
+    git sparse-checkout set "$@"
+  )
+  record_git_revision "$repourl" "$branch" "$repodir"
+
+  for sparse_path in "$@"; do
+    rm -rf "package/$(basename "$sparse_path")"
+    mv "$repodir/$sparse_path" package/
+  done
+  rm -rf "$repodir"
+}
+
+# Aria2 & nginx & Go & DDNS & frp & UPnP & Wol
+rm -rf feeds/packages/lang/golang
+git_sparse_clone master https://github.com/laipeng668/packages lang/golang
+mv package/golang feeds/packages/lang/golang
+
+if package_enabled luci-app-aria2 aria2; then
+  rm -rf feeds/packages/net/aria2
+  git_sparse_clone aria2 https://github.com/laipeng668/packages net/aria2
+  mv package/aria2 feeds/packages/net/aria2
+fi
+if package_enabled ariang; then
+  rm -rf feeds/packages/net/ariang
+  git_sparse_clone ariang https://github.com/laipeng668/packages net/ariang
+  mv package/ariang feeds/packages/net/ariang
+fi
+
+if package_enabled nginx nginx-full nginx-ssl luci-app-nginx; then
+  rm -rf feeds/packages/net/nginx
+  git_sparse_clone nginx https://github.com/laipeng668/packages net/nginx
+  mv package/nginx feeds/packages/net/nginx
+fi
+
+if package_enabled luci-app-ddns ddns-scripts ddns-scripts-cloudflare; then
+  rm -rf feeds/packages/net/ddns-scripts
+  git_sparse_clone master https://github.com/laipeng668/packages net/ddns-scripts
+  mv package/ddns-scripts feeds/packages/net/ddns-scripts
+fi
+if package_enabled luci-app-ddns; then
+  rm -rf feeds/luci/applications/luci-app-ddns
+  git_sparse_clone master https://github.com/laipeng668/luci applications/luci-app-ddns
+  mv package/luci-app-ddns feeds/luci/applications/luci-app-ddns
+fi
+
+if package_enabled frp frpc frps luci-app-frpc luci-app-frps; then
+  rm -rf \
+    feeds/packages/net/frp
+  git_sparse_clone frp-binary https://github.com/laipeng668/packages net/frp
+  mv package/frp feeds/packages/net/frp
+fi
+
+frp_luci_paths=()
+if package_enabled luci-app-frpc; then
+  rm -rf feeds/luci/applications/luci-app-frpc
+  frp_luci_paths+=(applications/luci-app-frpc)
+fi
+if package_enabled luci-app-frps; then
+  rm -rf feeds/luci/applications/luci-app-frps
+  frp_luci_paths+=(applications/luci-app-frps)
+fi
+if [ "${#frp_luci_paths[@]}" -gt 0 ]; then
+  git_sparse_clone frp https://github.com/laipeng668/luci "${frp_luci_paths[@]}"
+  for frp_luci_path in "${frp_luci_paths[@]}"; do
+    mv "package/$(basename "$frp_luci_path")" "feeds/luci/$frp_luci_path"
+    sed -i '/^LUCI_EXTRA_DEPENDS:=/d' "feeds/luci/$frp_luci_path/Makefile"
+  done
+fi
+
+if package_enabled luci-app-upnp miniupnpd; then
+  rm -rf feeds/packages/net/miniupnpd
+  git_sparse_clone master https://github.com/immortalwrt/packages net/miniupnpd
+  mv package/miniupnpd feeds/packages/net/miniupnpd
+fi
+if package_enabled luci-app-upnp; then
+  rm -rf feeds/luci/applications/luci-app-upnp
+  git_sparse_clone master https://github.com/immortalwrt/luci applications/luci-app-upnp
+  mv package/luci-app-upnp feeds/luci/applications/luci-app-upnp
+fi
+
+if package_enabled luci-app-wol; then
+  rm -rf feeds/luci/applications/luci-app-wol
+  git_sparse_clone master https://github.com/immortalwrt/luci applications/luci-app-wol
+  mv package/luci-app-wol feeds/luci/applications/luci-app-wol
+fi
+
+# Themes and standalone applications. A config application pulls in its theme as a dependency.
+if package_enabled luci-theme-argon luci-app-argon-config; then
+  rm -rf feeds/luci/themes/luci-theme-argon
+  clone_repository https://github.com/jerrykuku/luci-theme-argon master feeds/luci/themes/luci-theme-argon
+fi
+if package_enabled luci-app-argon-config; then
+  rm -rf feeds/luci/applications/luci-app-argon-config
+  clone_repository https://github.com/jerrykuku/luci-app-argon-config master feeds/luci/applications/luci-app-argon-config
+fi
+
+if package_enabled luci-theme-aurora luci-app-aurora-config; then
+  rm -rf feeds/luci/themes/luci-theme-aurora
+  clone_repository https://github.com/eamonxg/luci-theme-aurora master feeds/luci/themes/luci-theme-aurora
+fi
+if package_enabled luci-app-aurora-config; then
+  rm -rf feeds/luci/applications/luci-app-aurora-config
+  clone_repository https://github.com/eamonxg/luci-app-aurora-config master feeds/luci/applications/luci-app-aurora-config
+fi
+
+if package_enabled luci-app-openlist2 openlist2; then
+  clone_repository https://github.com/laipeng668/luci-app-openlist2 main package/openlist2
+fi
+
+if package_enabled luci-app-lucky lucky; then
+  clone_repository https://github.com/gdy666/luci-app-lucky main package/luci-app-lucky
+fi
+
+if package_enabled luci-app-wechatpush; then
+  rm -rf feeds/luci/applications/luci-app-wechatpush
+  clone_repository https://github.com/tty228/luci-app-wechatpush master package/luci-app-wechatpush
+fi
+
+if package_enabled luci-app-oaf open-app-filter; then
+  rm -rf feeds/luci/applications/luci-app-appfilter feeds/packages/net/open-app-filter
+  clone_repository https://github.com/destan19/OpenAppFilter.git master package/OpenAppFilter
+fi
+
+if package_enabled luci-app-gecoosac gecoosac; then
+  clone_repository https://github.com/laipeng668/luci-app-gecoosac main package/luci-app-gecoosac
+fi
+
+if package_enabled luci-app-athena-led luci-i18n-athena-led-zh-cn; then
+  clone_repository https://github.com/NONGFAH/luci-app-athena-led main package/luci-app-athena-led
+  chmod +x package/luci-app-athena-led/root/etc/init.d/athena_led package/luci-app-athena-led/root/usr/sbin/athena-led
+fi
+
+# 本仓库额外软件：AdGuard Home、Tailscale、Momo、Nikki、WolPlus
+if package_enabled luci-app-adguardhome adguardhome; then
+  rm -rf feeds/luci/applications/luci-app-adguardhome
+  adguard_tmp="$RUNNER_TEMP/luci-app-adguardhome"
+  clone_with_retry "$adguard_tmp" --depth=1 --no-tags https://github.com/sirpdboy/luci-app-adguardhome
+  record_git_revision https://github.com/sirpdboy/luci-app-adguardhome default "$adguard_tmp"
+  rm -rf package/luci-app-adguardhome
+  cp -rf "$adguard_tmp/luci-app-adguardhome" package/
+fi
+
+if package_enabled tailscale; then
+  rm -rf feeds/packages/net/tailscale
+  tailscale_tmp="$RUNNER_TEMP/openwrt-tailscale"
+  clone_with_retry "$tailscale_tmp" --depth=1 --no-tags https://github.com/GuNanOvO/openwrt-tailscale
+  record_git_revision https://github.com/GuNanOvO/openwrt-tailscale default "$tailscale_tmp"
+  rm -rf package/tailscale
+  cp -rf "$tailscale_tmp/package/tailscale" package/
+fi
+
+if package_enabled luci-app-momo momo; then
+  clone_with_retry package/momo --depth=1 --no-tags https://github.com/nikkinikki-org/OpenWrt-momo
+  record_git_revision https://github.com/nikkinikki-org/OpenWrt-momo default package/momo
+fi
+
+if package_enabled luci-app-nikki nikki; then
+  clone_with_retry package/nikki --depth=1 --no-tags https://github.com/nikkinikki-org/OpenWrt-nikki
+  record_git_revision https://github.com/nikkinikki-org/OpenWrt-nikki default package/nikki
+fi
+
+if package_enabled luci-app-wolplus wolplus; then
+  git_sparse_clone main https://github.com/VIKINGYFY/packages luci-app-wolplus
+fi
 
 ### PassWall & OpenClash ###
 
-# 移除 OpenWrt Feeds 自带的核心库
-rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls}
-git clone --depth=1 https://github.com/xiaorouji/openwrt-passwall-packages package/passwall-packages
+if package_enabled luci-app-passwall luci-app-passwall2; then
+  # 移除 OpenWrt Feeds 自带的核心库
+  rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls}
+  clone_repository https://github.com/Openwrt-Passwall/openwrt-passwall-packages main package/passwall-packages
+fi
 
-# 移除 OpenWrt Feeds 过时的LuCI版本
-rm -rf feeds/luci/applications/luci-app-passwall
-rm -rf feeds/luci/applications/luci-app-openclash
-git clone --depth=1 https://github.com/xiaorouji/openwrt-passwall package/luci-app-passwall
-git clone --depth=1 https://github.com/xiaorouji/openwrt-passwall2 package/luci-app-passwall2
-git clone --depth=1 https://github.com/vernesong/OpenClash package/luci-app-openclash
+if package_enabled luci-app-passwall; then
+  rm -rf feeds/luci/applications/luci-app-passwall
+  clone_repository https://github.com/Openwrt-Passwall/openwrt-passwall main package/luci-app-passwall
+fi
+
+if package_enabled luci-app-passwall2; then
+  rm -rf feeds/luci/applications/luci-app-passwall2
+  clone_repository https://github.com/Openwrt-Passwall/openwrt-passwall2 main package/luci-app-passwall2
+fi
+
+if package_enabled luci-app-openclash; then
+  rm -rf feeds/luci/applications/luci-app-openclash
+  clone_repository https://github.com/vernesong/OpenClash master package/luci-app-openclash
+fi
 
 # 清理 PassWall 的 chnlist 规则文件
-echo "baidu.com"  > package/luci-app-passwall/luci-app-passwall/root/usr/share/passwall/rules/chnlist
-
-
-# 更新包源
-./scripts/feeds install -f -a
-
-# 重新加载配置
-make defconfig
-
-# 禁用Rust语言环境，解决LLVM 404报错（该方式无效，被下方真正修复替代）
-# 保留作后备：防止配置里有 CONFIG_RUST=y 残留
-sed -i 's/CONFIG_RUST=y/CONFIG_RUST=n/g' .config
-echo "CONFIG_RUST=n" >> .config
-
-# ========== 修复 Rust LLVM 404 报错（官方PR #28680 + #26643 方案） ==========
-# 问题原因：rust编译时默认从ci-artifacts.rust-lang.org下载预编译LLVM
-# 旧构建产物会被删除，导致404。官方修复：llvm.download-ci-llvm=false（本地编译LLVM）
-# 另GitHub Actions环境下rust bootstrap会误判自己在rust上游CI环境中，额外报错。需 unset GITHUB_ACTIONS
-# 同时尝试两条路径：feeds/packages/ (原始feed位置) 和 package/feeds/packages/ (符号链接位置)
-for RUST_MK in "feeds/packages/lang/rust/Makefile" "package/feeds/packages/lang/rust/Makefile"; do
-  if [ -f "$RUST_MK" ]; then
-    echo "[Rust-Fix] Patching $RUST_MK"
-    # 方法1 - 修改 HOST_CONFIGURE_ARGS 中的 llvm.download-ci-llvm=true -> false
-    sed -i 's|--set=llvm.download-ci-llvm=true|--set=llvm.download-ci-llvm=false|g' "$RUST_MK"
-    # 方法2 - 兜底：如果上面没匹配到（比如参数格式有变化），直接把所有download-ci-llvm改为false
-    sed -i 's|download-ci-llvm=true|download-ci-llvm=false|g' "$RUST_MK"
-    # 方法3 - PR #26643：防止rust bootstrap在GitHub Actions环境下误判为上游rustc CI
-    # ImmortalWrt Makefile 中使用的是 $(PYTHON) 变量，不是直接 python3
-    if grep -q '\$(PYTHON).*x\.py' "$RUST_MK"; then
-      sed -i '/\$(PYTHON).*x\.py/s|\$(PYTHON)|env -u GITHUB_ACTIONS -u CI -u GITHUB_JOB \$(PYTHON)|g' "$RUST_MK"
-    fi
-    # 兜底：如果是直接用 python3 也处理
-    if grep -q 'python3.*x\.py' "$RUST_MK"; then
-      sed -i '/python3.*x\.py/s|python3|env -u GITHUB_ACTIONS -u CI -u GITHUB_JOB python3|g' "$RUST_MK"
-    fi
-    # 打印验证结果
-    echo "[Rust-Fix] Verify (download-ci-llvm):"
-    grep 'download-ci-llvm' "$RUST_MK" || echo "  [warn] not found"
-    echo "[Rust-Fix] Verify (env wrapper x.py):"
-    grep 'x\.py' "$RUST_MK" || echo "  [warn] not found"
-  fi
-done
-
-# 修复GMP host编译 ca-cert.pem 404报错
-# GMP的download-ci-aws在bootstrap阶段尝试从Cirrus CI下载ca-cert.pem（返回404）
-# GMP自身建议：disable download-ci-aws in your bootstrap.tmp
-if [ -f "tools/gmp/Makefile" ]; then
-  if grep -q 'HOST_CONFIGURE_CMD' tools/gmp/Makefile; then
-    sed -i '/HOST_CONFIGURE_CMD/s|:=.*|:= printf "[aws]\\ndownload-ci-aws = false\\n" > bootstrap.tmp \&\& ./bootstrap --disable-download-ci-aws \&\& ./configure|' tools/gmp/Makefile
-  else
-    echo 'HOST_CONFIGURE_CMD:=printf "[aws]\ndownload-ci-aws = false\n" > bootstrap.tmp && ./bootstrap --disable-download-ci-aws && ./configure' >> tools/gmp/Makefile
-  fi
-fi
+# echo "baidu.com"  > package/luci-app-passwall/luci-app-passwall/root/usr/share/passwall/rules/chnlist
 
 # ========== 内置 Aurora 主题作者的 APK 软件源（公钥 + 源地址） ==========
 # 目的：刷机后无需再手动执行官方 install.sh，LuCI 软件包页面点“更新列表”即可升级主题
@@ -186,3 +372,6 @@ if [ -f "$AURORA_PEM_SRC" ]; then
 else
   echo "[aurora-feed] 未找到公钥文件，跳过内置：$AURORA_PEM_SRC" >&2
 fi
+
+./scripts/feeds update -i -a
+./scripts/feeds install -a
