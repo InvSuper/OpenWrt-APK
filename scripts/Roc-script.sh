@@ -374,4 +374,21 @@ else
 fi
 
 ./scripts/feeds update -i -a
+
+# ========== 修复 Rust host 编译下载 CI LLVM 404 ==========
+# 现象：package/feeds/packages/rust [host] failed to build，
+#       curl 下载 ci-artifacts.rust-lang.org/.../rust-dev-*.tar.xz 返回 404。
+# 原因：rust 包默认 llvm.download-ci-llvm=true，上游旧构建产物会被删除。
+# 处理：改为本地编译 LLVM；并避免 rust bootstrap 在 GitHub Actions 下误判为上游 CI。
+for rust_mk in "feeds/packages/lang/rust/Makefile" "package/feeds/packages/lang/rust/Makefile"; do
+  [ -f "$rust_mk" ] || continue
+  echo "[Rust-Fix] Patching $rust_mk"
+  sed -i 's|--set=llvm\.download-ci-llvm=true|--set=llvm.download-ci-llvm=false|g' "$rust_mk"
+  sed -i 's|download-ci-llvm=true|download-ci-llvm=false|g' "$rust_mk"
+  if ! grep -q 'env -u GITHUB_ACTIONS' "$rust_mk"; then
+    sed -i '/x\.py/ s|\$(PYTHON)|env -u GITHUB_ACTIONS -u CI -u GITHUB_JOB \$(PYTHON)|' "$rust_mk"
+  fi
+  grep -q 'download-ci-llvm=false' "$rust_mk" || echo "::warning::Rust LLVM 补丁未生效: $rust_mk"
+done
+
 ./scripts/feeds install -a
