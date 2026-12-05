@@ -44,8 +44,13 @@ config_symbol_enabled() {
 
   awk -v symbol="$symbol" '
     { sub(/\r$/, "") }
-    $0 == symbol "=y" || $0 == symbol "=m" { enabled = 1; next }
-    $0 == symbol "=n" || $0 == "# " symbol " is not set" { enabled = 0 }
+    $0 ~ ("^# " symbol " is not set") { enabled = 0; next }
+    {
+      line = $0
+      sub(/[[:space:]]*#.*$/, "", line)
+    }
+    line == symbol "=y" || line == symbol "=m" { enabled = 1; next }
+    line == symbol "=n" { enabled = 0 }
     END { exit(enabled ? 0 : 1) }
   ' "${CONFIG_FILES[@]}"
 }
