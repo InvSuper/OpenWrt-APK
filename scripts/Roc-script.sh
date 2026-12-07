@@ -147,14 +147,6 @@ if [ -n "$collection_makefiles" ]; then
   sed -i "/attendedsysupgrade/d" $collection_makefiles
 fi
 
-# K2P 额外补丁：网络接口页增加 dhcpv4 选项（仅 K2P 生效）
-if [ "$(basename "$DEVICE_CONFIG_FILE")" = "K2P.config" ]; then
-  interfaces_js="feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/interfaces.js"
-  if [ -f "$interfaces_js" ] && grep -Fq "uci.set('dhcp', section_id, 'leasetime', '12h');" "$interfaces_js"; then
-    sed -i "/uci.set('dhcp', section_id, 'leasetime', '12h');/a\    uci.set('dhcp', section_id, 'dhcpv4', 'server');" "$interfaces_js"
-  fi
-fi
-
 # Git稀疏克隆，只克隆指定目录到本地
 git_sparse_clone() {
   local branch="$1"
